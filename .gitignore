@@ -1,0 +1,39 @@
+# Environment files and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.p12
+*.pfx
+*.key
+credentials*.json
+token*.json
+service-account*.json
+
+# Dependencies and virtual environments
+**/node_modules/
+**/venv/
+**/.venv/
+**/env/
+
+# Python artifacts and local data
+**/__pycache__/
+*.py[cod]
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+**/*.log
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Frontend build and test output
+**/.next/
+**/dist/
+**/build/
+**/coverage/
+**/playwright-report/
+**/test-results/
+**/*.tsbuildinfo

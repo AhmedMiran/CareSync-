@@ -1,0 +1,16 @@
+# CareSync implementation plan
+
+Read both backend guides in full before implementation (9 September 2026).
+
+- Backend roots: `/auth/`, `/users/`, `/clinics/`, `/schedules/`, `/appointments/`, `/payments/`, `/medical/`, `/health/`; no implicit API prefix.
+- Actors: patient, DOCTOR, RECEPTIONIST, CLINIC_ADMIN, platform admin. Memberships are exact-clinic and may overlap.
+- Endpoint modules: auth, users/profiles, clinics/discovery, memberships, invitations/policy, weekly schedules, closures, exceptions/slots, appointments/actions, payment detail, records, prescriptions, health.
+- Auth: same-origin Next route handlers forward only allowlisted API methods and paths. Django JWTs are stored in HTTP-only SameSite cookies. Origin checking on mutations; no browser token access. One shared refresh attempt per failed request wave, then reload `/users/me/`; clear session on failed refresh. Private responses use no-store.
+- Routes: public `/`, `/about`, `/privacy`, `/terms`, `/accessibility`; login/register/account email routes; `/dashboard`; `/clinics` and nested clinic/staff/invitations; `/book`, `/appointments` and details; `/payments/[id]`; `/schedules`, `/closures`, `/leave`; `/medical-records`, `/prescriptions`; `/profile`, `/settings`, `/users`, `/operations` and explicit error pages.
+- Gaps: clinic-admin global user discovery (use invitations); lost payment ID recovery (retain IDs only per user in session storage); email URL/domain settings; no reschedule endpoint (cancel then book). Contact submission is unavailable because no contact endpoint is documented. Contradictory stale patient-discovery prose is superseded by explicit discovery definitions and the user's brief.
+- Stripe: backend paid booking returns publishable key/client secret; Elements handles card data; confirmPayment with conditional redirect; strip provider query secrets; poll backend payment and appointment. Never infer backend success from Stripe client completion.
+- Permissions: centralized current-user helpers plus backend final authority; role/clinic context switcher. Medical content only for self patient/author; no administrative clinical views. No optimistic financial/clinical mutations.
+- Components: accessible primitives and form errors, paginated data tables, feature-specific forms/details, entity selectors, booking wizard, status/confirmation/payment components. Query cache is memory-only and cleared on logout; no medical persistence.
+- Tests: permission/error/payload/date unit tests; interaction/form component tests; BFF origin/refresh tests; Playwright mocked backend workflows including auth, booking/payment states, staff invitation, schedules and clinical authorship. Run install, typecheck, lint, tests, production build and browser tests; report actual results and limitations.
+- Visual thesis: an editorial healthcare landing page with generous navy typography and a teal scheduling panel; practical portals with a calm side rail, clear tables, and visible clinic/timezone context. No invented operational statistics or compliance claims.
+- Delivery: local Next.js application and deployment instructions; the requested Next.js/BFF architecture takes precedence over a hosted Sites/Vinext scaffold.

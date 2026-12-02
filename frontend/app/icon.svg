@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CareSync logo">
+  <rect width="64" height="64" rx="16" fill="#087b74"></rect>
+
+  <path d="M32 47S16 37.5 16 25.5C16 19.9 20.1 16 25 16c3.2 0 5.7 1.7 7 4.2C33.3 17.7 35.8 16 39 16c4.9 0 9 3.9 9 9.5C48 37.5 32 47 32 47Z" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"></path>
+
+  <path d="M20 29h7l2.5-5 4.5 10 3-6H44" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>

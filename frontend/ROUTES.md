@@ -1,0 +1,68 @@
+# Frontend routes
+
+Square brackets indicate route parameters. Account pages handle one-time tokens; dashboard routes require session validation. Workspace permissions are enforced by current user membership and backend responses.
+
+- `/`
+- `/about`
+- `/accessibility`
+- `/account-action-complete`
+- `/activate/[uid]/[token]`
+- `/appointments`
+- `/appointments/[id]`
+- `/book`
+- `/book/manual`
+- `/clinics`
+- `/clinics/[id]`
+- `/clinics/[id]/email-config` — Gmail connection status and email delivery log for a clinic
+- `/clinics/[id]/invitations`
+- `/clinics/[id]/invitations/[item]`
+- `/clinics/[id]/staff`
+- `/clinics/[id]/staff/[item]`
+- `/clinics/new`
+- `/clinic-requests/verify` — email verification token is read from the `token` query parameter; submission occurs only after the user clicks Verify email
+- `/clinic-invitations/accept` — clinic-admin invitation acceptance requires a signed-in account matching the invited email
+- `/staff-invitations/accept` — staff invitation acceptance; existing users sign in first, new users register and accept with the invitation token
+- `/closures`
+- `/closures/[id]`
+- `/closures/new`
+- `/dashboard`
+- `/email/reset`
+- `/email/reset/confirm/[uid]/[token]`
+- `/forbidden`
+- `/invitations`
+- `/leave`
+- `/leave/[id]`
+- `/leave/new`
+- `/login`
+- `/medical-records`
+- `/medical-records/[id]`
+- `/medical-records/[id]/edit`
+- `/medical-records/new`
+- `/operations`
+- `/onboarding/clinic-requests` — platform-admin review of pending clinic applications
+- `/password/reset`
+- `/password/reset/confirm/[uid]/[token]`
+- `/payments/[id]`
+- `/prescriptions`
+- `/prescriptions/[id]`
+- `/prescriptions/new`
+- `/privacy`
+- `/profile`
+- `/rate-limited`
+- `/register`
+- `/register-clinic`
+- `/resend-activation`
+- `/schedules`
+- `/schedules/[id]`
+- `/schedules/new`
+- `/server-error`
+- `/settings`
+- `/staff`
+- `/staff-invitations/accept`
+- `/terms`
+- `/unauthorized`
+- `/unavailable`
+- `/users`
+- `/users/[id]`
+
+Server handlers: `POST/PATCH/DELETE /api/session` and allowlisted `GET/POST/PATCH /api/backend/[...path]`.

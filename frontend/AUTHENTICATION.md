@@ -1,0 +1,13 @@
+# Authentication and authorization
+
+`POST /api/session` forwards credentials to `/auth/jwt/create/`. Access and refresh tokens are stored in httpOnly, SameSite=Lax cookies; Secure is enabled in production. Token values are never returned in login JSON or stored in browser storage. `PATCH /api/session` refreshes and replaces cookies. Failed refresh clears them. `DELETE /api/session` removes local cookies; there is no documented backend logout/revocation endpoint.
+
+The browser client shares one refresh promise for concurrent 401 responses and retries once. It reloads `/users/me/` after refresh. Role and clinic context derive from current memberships; the backend remains authoritative. Logout clears private query state and payment-link session storage and reloads the document. Clinic changes discard cached queries outside the current user query. A 403 triggers membership refresh.
+
+Mutation handlers validate the request Origin, allow only documented path/method combinations, reject large payloads, and return no-store responses. The protected layout checks cookie presence and the client verifies the current user; cookie presence alone does not grant data access. Administrative roles do not grant access to patient clinical content. Active doctor membership is required to author/edit clinical data.
+
+One-time account links consume route/query tokens and remove them from the displayed URL after success. Referrer policy is no-referrer. Development request logging is disabled. Production reverse proxies and hosting access logs must redact activation/reset/invitation tokens and Stripe return query strings. HTTPS is required for production cookies.
+
+Clinic-admin invitation acceptance is separate from staff invitations. The invitee must sign in with the invited email before `POST /onboarding/clinic-invitations/accept/`; the same-origin proxy adds the JWT from the httpOnly access cookie. Only the token is submitted. On acceptance, the frontend fetches `/users/me/` again and updates the cached user memberships. A 403 indicates that the signed-in email does not match the invite.
+
+Staff invitations use `/staff-invitations/accept?token=...`. Existing users sign in first and submit only the token to `POST /clinics/staff-invitations/accept/`. New users submit the token, first/last name, username, phone, password, and `re_password`; the invitation supplies their email and role. A successful new-account acceptance creates the membership immediately. The frontend then signs the user in through `/api/session` and refreshes `/users/me/`. Do not send an email, user ID, or role in the acceptance body.
