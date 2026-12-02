@@ -15,6 +15,7 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
+from django.conf import settings
 from django.urls import path, include
 from clinic_platform.views import HealthAPIView
 
@@ -23,7 +24,6 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('auth/', include('djoser.urls')),
     path('auth/', include('djoser.urls.jwt')),
-    path('__debug__/', include('debug_toolbar.urls')),
     path('users/', include('users.urls')),
     path('clinics/', include('clinics.urls')),
     path('schedules/', include('schedules.urls')),
@@ -33,3 +33,6 @@ urlpatterns = [
     path('onboarding/', include('clinic_onboarding.urls')),
     path('communications/', include('communication.urls')),
 ]
+
+if settings.DEBUG:
+    urlpatterns.append(path('__debug__/', include('debug_toolbar.urls')))
