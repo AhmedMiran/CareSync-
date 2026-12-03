@@ -94,10 +94,10 @@ class UserDetailSerializer(serializers.ModelSerializer):
             # Check if they have any active clinic memberships
             # instance.memberships.all() uses pre-fetched cache.
             has_memberships = any(m.is_active for m in instance.memberships.all())
-            # If they are just a normal patient, hide doctor & membership info
+            # Keep the membership field while hiding unrelated doctor details.
             if not is_admin and not has_memberships:
                 ret.pop('doctor_profile', None)
-                ret.pop('memberships', None)
+                ret['memberships'] = []
             
         return ret  
 

@@ -34,3 +34,19 @@ class UserListPaginationTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data['results']), 1)
+
+
+class CurrentUserSerializerTests(APITestCase):
+    def test_patient_without_clinic_memberships_gets_empty_memberships(self):
+        user = User.objects.create_user(
+            username='patient',
+            email='patient@example.com',
+            password='pass12345',
+        )
+        self.client.force_authenticate(user)
+
+        response = self.client.get('/users/me/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('memberships', response.data)
+        self.assertEqual(response.data['memberships'], [])
