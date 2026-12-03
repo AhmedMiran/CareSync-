@@ -204,6 +204,8 @@ DJOSER = {
     'LOGIN_FIELD': 'email',  # Or 'email' if you use email login
     'EMAIL_FRONTEND_DOMAIN': DOMAIN,
     'EMAIL_FRONTEND_PROTOCOL': FRONTEND_PROTOCOL,
+    'PASSWORD_RESET_CONFIRM_URL': 'password/reset/confirm/{uid}/{token}',
+    'USERNAME_RESET_CONFIRM_URL': 'email/reset/confirm/{uid}/{token}',
     'USER_CREATE_PASSWORD_RETYPE': False,
     'SEND_ACTIVATION_EMAIL': True,               # <-- Enables email verification
     'SEND_CONFIRMATION_EMAIL': True,             # Sends a "Welcome/Account Activated" email

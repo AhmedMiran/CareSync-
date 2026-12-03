@@ -228,6 +228,8 @@ class ClinicCredentialDecryptionTests(SimpleTestCase):
         'ACTIVATION_URL': 'activate/{uid}/{token}',
         'EMAIL_FRONTEND_DOMAIN': 'frontend.example',
         'EMAIL_FRONTEND_PROTOCOL': 'https',
+        'PASSWORD_RESET_CONFIRM_URL': 'password/reset/confirm/{uid}/{token}',
+        'USERNAME_RESET_CONFIRM_URL': 'email/reset/confirm/{uid}/{token}',
     },
 )
 class ActivationEmailLinkTests(SimpleTestCase):
@@ -250,6 +252,28 @@ class ActivationEmailLinkTests(SimpleTestCase):
         self.assertEqual(context['protocol'], 'https')
         self.assertEqual(context['domain'], 'frontend.example')
         self.assertTrue(context['url'].startswith('activate/'))
+
+    def test_password_reset_email_uses_frontend_confirmation_route(self):
+        from djoser.email import PasswordResetEmail
+
+        email = PasswordResetEmail(
+            context={
+                'user': User(
+                    pk=123,
+                    password='not-a-real-password-hash',
+                    last_login=None,
+                    email='test@example.com',
+                )
+            },
+        )
+
+        context = email.get_context_data()
+
+        self.assertEqual(context['protocol'], 'https')
+        self.assertEqual(context['domain'], 'frontend.example')
+        self.assertTrue(
+            context['url'].startswith('password/reset/confirm/')
+        )
 
 
 @override_settings(
