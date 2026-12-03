@@ -190,7 +190,11 @@ REST_FRAMEWORK = {
     ),
 }
 
-DOMAIN = os.getenv("FRONTEND_DOMAIN", "localhost:3000")
+FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
+FRONTEND_PROTOCOL = (
+    "https" if FRONTEND_BASE_URL.lower().startswith("https://") else "http"
+)
+DOMAIN = os.getenv("FRONTEND_DOMAIN", "localhost:3000").strip().rstrip("/")
 SITE_NAME = 'CareSync'
 
 
@@ -198,6 +202,8 @@ DJOSER = {
     'DOMAIN': DOMAIN,
     'SITE_NAME':'CareSync',
     'LOGIN_FIELD': 'email',  # Or 'email' if you use email login
+    'EMAIL_FRONTEND_DOMAIN': DOMAIN,
+    'EMAIL_FRONTEND_PROTOCOL': FRONTEND_PROTOCOL,
     'USER_CREATE_PASSWORD_RETYPE': False,
     'SEND_ACTIVATION_EMAIL': True,               # <-- Enables email verification
     'SEND_CONFIRMATION_EMAIL': True,             # Sends a "Welcome/Account Activated" email
@@ -220,17 +226,20 @@ SIMPLE_JWT = {
 
 
 # --- Email Configuration ---
-EMAIL_BACKEND = os.getenv('EMAIL_BACKEND','django.core.mail.backends.smtp.EmailBackend',)
-EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
-EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
-EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'true').lower() in ('true', '1', 'yes')
-EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
-EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER)
-EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '10'))
+EMAIL_BACKEND = 'communication.email_backends.gmail_api.GmailAPIEmailBackend'
+PLATFORM_GMAIL_REFRESH_TOKEN = os.getenv('PLATFORM_GMAIL_REFRESH_TOKEN', '')
+PLATFORM_GMAIL_ADDRESS = os.getenv('PLATFORM_GMAIL_ADDRESS', '')
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL') or PLATFORM_GMAIL_ADDRESS
 
+# Previous SMTP configuration retained for reference; Gmail API is now active.
+# EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+# EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
+# EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
+# EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'true').lower() in ('true', '1', 'yes')
+# EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+# EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+# EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '10'))
 
-FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
 
 CLINIC_REQUEST_VERIFICATION_URL = os.getenv(
     "CLINIC_REQUEST_VERIFICATION_URL",

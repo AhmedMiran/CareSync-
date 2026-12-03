@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 def _send_clinic_email(clinic, subject, message, recipient_email, source_type=None, source_id=None):
-    """Send a clinic-related email via the clinic's connected Gmail, with platform SMTP fallback.
+    """Send via clinic Gmail, with the platform email backend as fallback.
 
     Does not raise on failure: the invitation/business action should not be blocked
     by email delivery problems. Errors are logged and returned.

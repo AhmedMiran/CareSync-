@@ -61,18 +61,22 @@ def send_clinic_email(
 
     Decision logic:
       1. If the clinic has a connected Gmail account → send via Gmail API.
-      2. Otherwise → fall back to platform SMTP (existing Django config).
+      2. Otherwise → use the platform Gmail API Django email backend.
 
     Returns a dict: {success, provider, error_message, message_log_id}
     """
     clinic = _get_clinic_or_none(clinic_id)
-    sender_email = getattr(settings, 'DEFAULT_FROM_EMAIL', None) or settings.EMAIL_HOST_USER
+    platform_sender_email = (
+        getattr(settings, 'DEFAULT_FROM_EMAIL', None)
+        or getattr(settings, 'PLATFORM_GMAIL_ADDRESS', '')
+    )
 
     if _has_connected_gmail(clinic):
         provider = EmailMessageLog.Provider.GMAIL
+        clinic_sender_email = clinic.email_configuration.sender_email
         success, error = send_email_via_gmail(
             clinic=clinic,
-            sender_email=sender_email,
+            sender_email=clinic_sender_email,
             sender_name=sender_name or '',
             recipient=recipient,
             subject=subject,
@@ -89,13 +93,13 @@ def send_clinic_email(
             'message_log_id': str(log.id),
         }
 
-    # Fallback to platform SMTP.
+    # Fall back to the platform-level Django email backend.
     provider = EmailMessageLog.Provider.PLATFORM
     try:
         django_send_mail(
             subject=subject,
             message=body_text,
-            from_email=sender_email,
+            from_email=platform_sender_email,
             recipient_list=[recipient],
             html_message=body_html,
             fail_silently=False,
@@ -109,7 +113,7 @@ def send_clinic_email(
             'message_log_id': str(log.id),
         }
     except Exception as exc:
-        logger.exception("Platform SMTP send failed for clinic %s to %s", clinic_id, recipient)
+        logger.exception("Platform email send failed for clinic %s to %s", clinic_id, recipient)
         log = _log_email(clinic, recipient, subject, provider,
                    EmailMessageLog.Status.FAILED, str(exc),
                    source_type=source_type, source_id=source_id)
@@ -123,11 +127,14 @@ def send_clinic_email(
 
 def send_platform_email(recipient, subject, body_text, body_html=None, sender_name=None):
     """
-    Send a platform-level email using the existing platform SMTP.
+    Send a platform-level email using Django's configured email backend.
     Used for Djoser, registration, password reset, onboarding emails.
     Does NOT log to EmailMessageLog (platform-level, no clinic scope).
     """
-    sender_email = getattr(settings, 'DEFAULT_FROM_EMAIL', None) or settings.EMAIL_HOST_USER
+    sender_email = (
+        getattr(settings, 'DEFAULT_FROM_EMAIL', None)
+        or getattr(settings, 'PLATFORM_GMAIL_ADDRESS', '')
+    )
     from_email = f"{sender_name} <{sender_email}>" if sender_name else sender_email
     try:
         django_send_mail(
@@ -140,5 +147,5 @@ def send_platform_email(recipient, subject, body_text, body_html=None, sender_na
         )
         return True, None
     except Exception as exc:
-        logger.exception("Platform SMTP send failed to %s", recipient)
+        logger.exception("Platform email send failed to %s", recipient)
         return False, str(exc)

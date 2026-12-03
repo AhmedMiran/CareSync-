@@ -30,9 +30,15 @@ def _send_email(subject, message, recipient_email):
         raise EmailServiceUnavailable(
             "The email service is not configured."
         )
-    if (
-        settings.EMAIL_BACKEND == "django.core.mail.backends.smtp.EmailBackend"
-        and not (settings.EMAIL_HOST_USER and settings.EMAIL_HOST_PASSWORD)
+    if settings.EMAIL_BACKEND == (
+        "communication.email_backends.gmail_api.GmailAPIEmailBackend"
+    ) and not all(
+        (
+            settings.PLATFORM_GMAIL_REFRESH_TOKEN,
+            settings.PLATFORM_GMAIL_ADDRESS,
+            settings.GOOGLE_OAUTH_CLIENT_ID,
+            settings.GOOGLE_OAUTH_CLIENT_SECRET,
+        )
     ):
         raise EmailServiceUnavailable(
             "The email service is not configured."

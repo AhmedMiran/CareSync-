@@ -34,7 +34,7 @@ class ClinicEmailConfiguration(models.Model):
 
 class EmailMessageLog(models.Model):
     class Provider(models.TextChoices):
-        PLATFORM = 'platform', 'Platform SMTP'
+        PLATFORM = 'platform', 'Platform Gmail API'
         GMAIL = 'gmail', 'Gmail API'
 
     class Status(models.TextChoices):

@@ -6,6 +6,7 @@ from email.mime.multipart import MIMEMultipart
 from django.conf import settings
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError as RestFrameworkValidationError
 
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleRequest
@@ -145,7 +146,15 @@ def get_clinic_credentials(clinic):
     if not config.is_connected or not config.encrypted_refresh_token:
         return None
 
-    refresh_token = decrypt_token(config.encrypted_refresh_token)
+    try:
+        refresh_token = decrypt_token(config.encrypted_refresh_token)
+    except RestFrameworkValidationError:
+        logger.warning(
+            "Could not decrypt Gmail refresh token for clinic %s; check the "
+            "encryption key and reconnect the clinic account.",
+            clinic.id,
+        )
+        return None
 
     credentials = Credentials(
         token=None,

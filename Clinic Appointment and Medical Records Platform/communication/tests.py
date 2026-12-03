@@ -1,8 +1,14 @@
-from django.test import TestCase, override_settings
+import base64
+from types import SimpleNamespace
+
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.test import tag
 from unittest.mock import patch, MagicMock
+from django.core.exceptions import ImproperlyConfigured
+from django.core.mail import EmailMessage, send_mail
 
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
 
 from clinics.models import Clinic, ClinicMembership
@@ -92,6 +98,158 @@ class EncryptionTests(TestCase):
     def test_decrypt_invalid_token_raises(self):
         with self.assertRaises(Exception):
             decrypt_token('not-valid-encrypted-token')
+
+
+@override_settings(
+    PLATFORM_GMAIL_REFRESH_TOKEN='platform-refresh-token',
+    PLATFORM_GMAIL_ADDRESS='platform@example.com',
+    GOOGLE_OAUTH_CLIENT_ID='test-client-id',
+    GOOGLE_OAUTH_CLIENT_SECRET='test-client-secret',
+    DEFAULT_FROM_EMAIL='platform@example.com',
+    EMAIL_BACKEND='communication.email_backends.gmail_api.GmailAPIEmailBackend',
+)
+class GmailAPIEmailBackendTests(SimpleTestCase):
+    @patch('communication.email_backends.gmail_api.build')
+    @patch('communication.email_backends.gmail_api.GoogleRequest')
+    @patch('communication.email_backends.gmail_api.Credentials')
+    def test_sends_django_message_through_gmail_api(
+        self,
+        mock_credentials_class,
+        mock_google_request,
+        mock_build,
+    ):
+        credentials = MagicMock()
+        mock_credentials_class.return_value = credentials
+        service = MagicMock()
+        mock_build.return_value = service
+
+        sent_count = send_mail(
+            subject='Activation',
+            message='Activate your account',
+            from_email='platform@example.com',
+            recipient_list=['patient@example.com'],
+        )
+
+        self.assertEqual(sent_count, 1)
+        credentials.refresh.assert_called_once_with(mock_google_request.return_value)
+        mock_build.assert_called_once_with(
+            'gmail',
+            'v1',
+            credentials=credentials,
+            cache_discovery=False,
+        )
+        send_request = service.users().messages().send
+        send_request.assert_called_once()
+        self.assertEqual(send_request.call_args.kwargs['userId'], 'me')
+        raw_message = send_request.call_args.kwargs['body']['raw']
+        decoded_message = base64.urlsafe_b64decode(raw_message).decode('utf-8')
+        self.assertIn('Activate your account', decoded_message)
+
+    @override_settings(PLATFORM_GMAIL_REFRESH_TOKEN='')
+    def test_missing_platform_token_is_reported_as_configuration_error(self):
+        from communication.email_backends.gmail_api import GmailAPIEmailBackend
+
+        message = EmailMessage(
+            subject='Test',
+            body='Body',
+            to=['patient@example.com'],
+        )
+        with self.assertRaises(ImproperlyConfigured):
+            GmailAPIEmailBackend().send_messages([message])
+
+
+@override_settings(
+    DEFAULT_FROM_EMAIL='caresync@example.com',
+    PLATFORM_GMAIL_ADDRESS='caresync@example.com',
+)
+class ClinicEmailSenderRoutingTests(SimpleTestCase):
+    def test_connected_clinic_uses_its_own_sender_address(self):
+        from communication.services.email_service import send_clinic_email
+
+        clinic = SimpleNamespace(
+            email_configuration=SimpleNamespace(sender_email='clinic@gmail.com')
+        )
+        with (
+            patch('communication.services.email_service._get_clinic_or_none', return_value=clinic),
+            patch('communication.services.email_service._has_connected_gmail', return_value=True),
+            patch(
+                'communication.services.email_service.send_email_via_gmail',
+                return_value=(True, None),
+            ) as mock_gmail_send,
+            patch(
+                'communication.services.email_service._log_email',
+                return_value=SimpleNamespace(id='test-log-id'),
+            ),
+        ):
+            result = send_clinic_email(
+                clinic_id='clinic-id',
+                recipient='doctor@example.com',
+                subject='Invitation',
+                body_text='Hello',
+                sender_name='Example Clinic',
+            )
+
+        self.assertTrue(result['success'])
+        self.assertEqual(result['provider'], 'gmail')
+        self.assertEqual(
+            mock_gmail_send.call_args.kwargs['sender_email'],
+            'clinic@gmail.com',
+        )
+
+
+class ClinicCredentialDecryptionTests(SimpleTestCase):
+    @patch(
+        'communication.services.gmail_service.decrypt_token',
+        side_effect=ValidationError('Encryption key mismatch.'),
+    )
+    @patch('communication.services.gmail_service.ClinicEmailConfiguration.objects.get')
+    def test_bad_encryption_key_does_not_raise_from_gmail_credential_loader(
+        self,
+        mock_get_config,
+        mock_decrypt,
+    ):
+        from communication.services.gmail_service import get_clinic_credentials
+
+        mock_get_config.return_value = SimpleNamespace(
+            is_connected=True,
+            encrypted_refresh_token='encrypted-value',
+        )
+
+        credentials = get_clinic_credentials(SimpleNamespace(id='clinic-id'))
+
+        self.assertIsNone(credentials)
+        mock_decrypt.assert_called_once_with('encrypted-value')
+
+
+@override_settings(
+    DOMAIN='fallback.example',
+    SITE_NAME='CareSync',
+    DJOSER={
+        'ACTIVATION_URL': 'activate/{uid}/{token}',
+        'EMAIL_FRONTEND_DOMAIN': 'frontend.example',
+        'EMAIL_FRONTEND_PROTOCOL': 'https',
+    },
+)
+class ActivationEmailLinkTests(SimpleTestCase):
+    def test_activation_email_uses_explicit_https_frontend_url(self):
+        from djoser.email import ActivationEmail
+
+        email = ActivationEmail(
+            context={
+                'user': User(
+                    pk=123,
+                    password='not-a-real-password-hash',
+                    last_login=None,
+                    email='test@example.com',
+                )
+            },
+        )
+
+        context = email.get_context_data()
+
+        self.assertEqual(context['protocol'], 'https')
+        self.assertEqual(context['domain'], 'frontend.example')
+        self.assertTrue(context['url'].startswith('activate/'))
 
 
 @override_settings(
@@ -257,9 +415,13 @@ class EmailServiceRoutingTests(TestCase):
         self.assertTrue(result['success'])
         self.assertEqual(result['provider'], 'gmail')
         mock_build.assert_called_once_with('gmail', 'v1', credentials=mock_creds.return_value, cache_discovery=False)
+        raw_message = mock_service.users().messages().send.call_args.kwargs['body']['raw']
+        decoded_message = base64.urlsafe_b64decode(raw_message).decode('utf-8')
+        self.assertIn('From: Test Clinic <clinic@gmail.com>', decoded_message)
+        self.assertNotIn('clinic@example.com', decoded_message)
 
     @patch('communication.services.gmail_service.get_clinic_credentials')
-    def test_email_falls_back_to_platform_smtp_when_not_connected(self, mock_creds):
+    def test_email_falls_back_to_platform_gmail_api_when_not_connected(self, mock_creds):
         from communication.services.email_service import send_clinic_email
 
         mock_creds.return_value = None
