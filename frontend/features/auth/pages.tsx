@@ -209,11 +209,16 @@ export function AuthPage({
     setDone(true);
   }
   return (
-    <main id="main" className="auth-page">
+    <main
+      id="main"
+      className={`auth-page ${mode === "register" ? "auth-page-register" : ""}`}
+    >
       <div className="container">
         <Brand />
       </div>
-      <div className="auth-card">
+      <div
+        className={`auth-card ${mode === "register" ? "auth-card-register" : ""}`}
+      >
         <p className="eyebrow">Care, connected</p>
         <h1>{done ? "You’re all set." : titles[mode]}</h1>
         {done ? (

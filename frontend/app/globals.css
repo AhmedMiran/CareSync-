@@ -951,6 +951,20 @@ tr:last-child td {
 .auth-card h1 {
   font-size: 2rem;
 }
+.auth-page-register {
+  padding-block: 20px;
+}
+.auth-card-register {
+  max-width: 1100px;
+  margin: 18px auto;
+  padding: 28px 32px;
+}
+.auth-card-register .form-stack {
+  gap: 14px;
+}
+.auth-card-register .form-grid {
+  gap: 12px 18px;
+}
 .auth-links {
   display: flex;
   justify-content: space-between;
@@ -1426,6 +1440,33 @@ tr:last-child td {
   }
   .user-chip {
     display: none;
+  }
+}
+@media (min-width: 761px) and (max-width: 1099px) {
+  .auth-card-register .form-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 761px) {
+  .auth-card-register .form-grid > .field:last-child {
+    grid-column: span 2;
+  }
+}
+@media (min-width: 1100px) {
+  .auth-card-register .form-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .auth-page-register {
+    padding-block: 20px;
+  }
+  .auth-card-register {
+    margin-top: 20px;
+    padding: 25px 20px;
+  }
+  .auth-card-register .form-grid {
+    grid-template-columns: 1fr;
   }
 }
 @media (prefers-reduced-motion: reduce) {
