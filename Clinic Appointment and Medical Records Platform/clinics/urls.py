@@ -25,7 +25,12 @@ membership_detail = ClinicMembershipViewSet.as_view({
     'get': 'retrieve',
     'put': 'update',
     'patch': 'partial_update',
-    'delete': 'destroy',
+})
+membership_deactivate = ClinicMembershipViewSet.as_view({
+    'post': 'deactivate',
+})
+membership_reactivate = ClinicMembershipViewSet.as_view({
+    'post': 'reactivate',
 })
 
 closure_list = ClinicClosureViewSet.as_view({
@@ -84,6 +89,16 @@ urlpatterns = [
     # Nested Staff & Role Membership endpoints
     path('<uuid:clinic_pk>/memberships/', membership_list, name='clinic-membership-list'),
     path('<uuid:clinic_pk>/memberships/<int:pk>/', membership_detail, name='clinic-membership-detail'),
+    path(
+        '<uuid:clinic_pk>/memberships/<int:pk>/deactivate/',
+        membership_deactivate,
+        name='clinic-membership-deactivate',
+    ),
+    path(
+        '<uuid:clinic_pk>/memberships/<int:pk>/reactivate/',
+        membership_reactivate,
+        name='clinic-membership-reactivate',
+    ),
 
     # Nested Clinic Closure endpoints
     path('<uuid:clinic_pk>/closures/', closure_list, name='clinic-closure-list'),

@@ -1,6 +1,7 @@
-from datetime import timedelta
+from datetime import time, timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.core import mail
 from django.test import override_settings
@@ -8,7 +9,9 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from appointments.models import Appointment
 from clinics.models import Clinic, ClinicMembership, ClinicStaffInvitation
+from payments.models import Payment
 from users.models import DoctorProfile, User
 
 
@@ -138,6 +141,218 @@ class ClinicMembershipAdminRoleTests(APITestCase):
                 role=ClinicMembership.Role.CLINIC_ADMIN,
             ).count(),
             0,
+        )
+
+
+class ClinicMembershipLifecycleTests(APITestCase):
+    def setUp(self):
+        self.clinic = Clinic.objects.create(
+            name='Clinic',
+            email='clinic@example.com',
+            phone='1234567890',
+            address='Main Street',
+            timezone='UTC',
+        )
+        self.admin = User.objects.create_user(
+            username='clinic-admin',
+            email='clinic-admin@example.com',
+            password='pass12345',
+        )
+        self.admin_membership = ClinicMembership.objects.create(
+            user=self.admin,
+            clinic=self.clinic,
+            role=ClinicMembership.Role.CLINIC_ADMIN,
+        )
+        self.doctor = User.objects.create_user(
+            username='doctor',
+            email='doctor@example.com',
+            password='pass12345',
+        )
+        self.doctor_membership = ClinicMembership.objects.create(
+            user=self.doctor,
+            clinic=self.clinic,
+            role=ClinicMembership.Role.DOCTOR,
+            consultation_fee='50.00',
+        )
+        self.client.force_authenticate(self.admin)
+
+    def membership_url(self, membership, action):
+        return (
+            f'/clinics/{self.clinic.pk}/memberships/'
+            f'{membership.pk}/{action}/'
+        )
+
+    def test_last_active_clinic_admin_cannot_be_deactivated(self):
+        response = self.client.post(
+            self.membership_url(self.admin_membership, 'deactivate'),
+            {'confirm_future_appointments': False},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(
+            ClinicMembership.objects.get(pk=self.admin_membership.pk).is_active
+        )
+
+    def test_doctor_deactivation_warns_then_cancels_and_notifies(self):
+        patient = User.objects.create_user(
+            username='patient',
+            email='patient@example.com',
+            password='pass12345',
+        )
+        appointment = Appointment.objects.create(
+            clinic=self.clinic,
+            doctor=self.doctor,
+            patient=patient,
+            appointment_date=timezone.localdate() + timedelta(days=2),
+            start_time=time(10),
+            end_time=time(10, 30),
+            status='CONFIRMED',
+        )
+        payment = Payment.objects.create(
+            appointment=appointment,
+            patient=patient,
+            amount='50.00',
+            status=Payment.Status.PAID,
+        )
+        url = self.membership_url(self.doctor_membership, 'deactivate')
+
+        warning = self.client.post(
+            url,
+            {'confirm_future_appointments': False},
+            format='json',
+        )
+
+        self.assertEqual(warning.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(warning.data['code'], 'future_appointments')
+        self.assertEqual(warning.data['count'], 1)
+        self.assertTrue(
+            ClinicMembership.objects.get(pk=self.doctor_membership.pk).is_active
+        )
+
+        with patch(
+            'appointments.cancellation.send_platform_email',
+            return_value=(True, None),
+        ) as send_email:
+            response = self.client.post(
+                url,
+                {'confirm_future_appointments': True},
+                format='json',
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(
+            ClinicMembership.objects.get(pk=self.doctor_membership.pk).is_active
+        )
+        appointment.refresh_from_db()
+        self.assertEqual(appointment.status, 'CANCELLED')
+        self.assertEqual(
+            appointment.cancellation_actor_role,
+            'CLINIC_ADMIN',
+        )
+        self.assertTrue(User.objects.filter(pk=self.doctor.pk).exists())
+        self.assertEqual(
+            Payment.objects.get(pk=payment.pk).status,
+            Payment.Status.PAID,
+        )
+        self.assertEqual(response.data['cancelled_appointments'], 1)
+        self.assertEqual(response.data['patient_notifications_failed'], 0)
+        send_email.assert_called_once()
+        self.assertIn('unexpected scheduling issue', send_email.call_args.args[2])
+        self.assertIn('no automatic refund', send_email.call_args.args[2])
+
+    @override_settings(STRIPE_SECRET_KEY='sk_test_fake')
+    def test_pending_payment_intent_is_cancelled_with_appointment(self):
+        patient = User.objects.create_user(
+            username='pending-patient',
+            email='pending-patient@example.com',
+            password='pass12345',
+        )
+        appointment = Appointment.objects.create(
+            clinic=self.clinic,
+            doctor=self.doctor,
+            patient=patient,
+            appointment_date=timezone.localdate() + timedelta(days=2),
+            start_time=time(11),
+            end_time=time(11, 30),
+            status='PENDING_PAYMENT',
+        )
+        payment = Payment.objects.create(
+            appointment=appointment,
+            patient=patient,
+            amount='50.00',
+            stripe_payment_intent_id='pi_pending',
+            status=Payment.Status.PENDING,
+        )
+        stripe = SimpleNamespace(
+            StripeError=Exception,
+            PaymentIntent=SimpleNamespace(
+                retrieve=Mock(
+                    return_value=SimpleNamespace(
+                        status='requires_payment_method'
+                    )
+                ),
+                cancel=Mock(
+                    return_value=SimpleNamespace(status='canceled')
+                ),
+            ),
+        )
+        with (
+            patch('payments.services._stripe', return_value=stripe),
+            patch(
+                'appointments.cancellation.send_platform_email',
+                return_value=(True, None),
+            ),
+        ):
+            response = self.client.post(
+                self.membership_url(self.doctor_membership, 'deactivate'),
+                {'confirm_future_appointments': True},
+                format='json',
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            Payment.objects.get(pk=payment.pk).status,
+            Payment.Status.CANCELLED,
+        )
+        self.assertEqual(
+            Appointment.objects.get(pk=appointment.pk).status,
+            'CANCELLED',
+        )
+        stripe.PaymentIntent.cancel.assert_called_once_with('pi_pending')
+
+    def test_membership_can_be_reactivated(self):
+        self.doctor_membership.is_active = False
+        self.doctor_membership.save(update_fields=['is_active'])
+
+        response = self.client.post(
+            self.membership_url(self.doctor_membership, 'reactivate'),
+            {},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(
+            ClinicMembership.objects.get(pk=self.doctor_membership.pk).is_active
+        )
+
+    def test_membership_cannot_be_deleted_or_deactivated_by_patch(self):
+        detail_url = (
+            f'/clinics/{self.clinic.pk}/memberships/'
+            f'{self.doctor_membership.pk}/'
+        )
+
+        patch_response = self.client.patch(
+            detail_url,
+            {'is_active': False},
+            format='json',
+        )
+        delete_response = self.client.delete(detail_url)
+
+        self.assertEqual(patch_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(delete_response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.assertTrue(
+            ClinicMembership.objects.get(pk=self.doctor_membership.pk).is_active
         )
 
 
@@ -358,7 +573,7 @@ class ClinicStaffInvitationAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data, {
             'can_assign': True,
-            'allowed_roles': ['DOCTOR', 'RECEPTIONIST'],
+            'allowed_roles': ['CLINIC_ADMIN', 'DOCTOR', 'RECEPTIONIST'],
             'actor_scope': 'CLINIC',
             'clinic_active': True,
         })
@@ -379,6 +594,10 @@ class ClinicStaffInvitationAPITests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['actor_scope'], 'PLATFORM')
+        self.assertEqual(
+            response.data['allowed_roles'],
+            ['DOCTOR', 'RECEPTIONIST'],
+        )
 
     def test_create_list_detail_and_revoke_invitation(self):
         response = self.create_invitation()
@@ -415,6 +634,57 @@ class ClinicStaffInvitationAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['status'], 'REVOKED')
         self.assertFalse(response.data['is_pending'])
+
+    def test_clinic_admin_can_invite_another_admin_by_email(self):
+        response = self.create_invitation(
+            email='new-admin@example.com',
+            role='CLINIC_ADMIN',
+            fee='0.00',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        token = self.email_token()
+
+        invitee = User.objects.create_user(
+            username='new-admin',
+            email='new-admin@example.com',
+            password='pass12345',
+        )
+        self.client.force_authenticate(invitee)
+        response = self.client.post(
+            '/clinics/staff-invitations/accept/',
+            {'token': token},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        membership = ClinicMembership.objects.get(
+            user=invitee,
+            clinic=self.clinic,
+            role=ClinicMembership.Role.CLINIC_ADMIN,
+        )
+        self.assertTrue(membership.is_active)
+
+    def test_platform_admin_cannot_invite_a_clinic_admin(self):
+        self.client.force_authenticate(self.platform_admin)
+
+        response = self.client.post(
+            self.list_url,
+            {
+                'email': 'new-admin@example.com',
+                'role': 'CLINIC_ADMIN',
+                'consultation_fee': '0.00',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            ClinicStaffInvitation.objects.filter(
+                clinic=self.clinic,
+                role=ClinicStaffInvitation.Role.CLINIC_ADMIN,
+            ).count(),
+            0,
+        )
 
     def test_role_fee_and_duplicate_invitation_rules(self):
         response = self.create_invitation(role='DOCTOR', fee='0.00')

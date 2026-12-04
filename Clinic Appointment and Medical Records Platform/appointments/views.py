@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from django.db.models import Q
 from django.db import transaction, IntegrityError
 from django.conf import settings
+from clinics.models import Clinic, ClinicMembership
 # pyrefly: ignore [missing-import]
 from rest_framework.pagination import PageNumberPagination
 from appointments.models import Appointment
@@ -87,6 +88,22 @@ class AppointmentViewSet(
 
         try:
             with transaction.atomic():
+                clinic = serializer.validated_data['clinic']
+                doctor = serializer.validated_data['doctor']
+                Clinic.objects.select_for_update().get(pk=clinic.pk)
+                active_membership = ClinicMembership.objects.select_for_update().filter(
+                    clinic=clinic,
+                    user=doctor,
+                    role=ClinicMembership.Role.DOCTOR,
+                    is_active=True,
+                ).first()
+                if active_membership is None:
+                    raise ValidationError({
+                        'doctor': (
+                            'The selected doctor is no longer active at this '
+                            'clinic.'
+                        )
+                    })
                 self.perform_create(serializer)
         except IntegrityError:
             raise ValidationError({

@@ -25,6 +25,7 @@ import {
 } from "@/components/ui";
 import { SmartForm, type FieldSpec } from "@/components/forms/smart-form";
 import { EntityPicker } from "@/components/forms/entity-picker";
+import { ApiError } from "@/lib/errors";
 import type { Role, Invitation } from "@/types/api";
 export function invitationStatus(i: Invitation) {
   return i.accepted_at
@@ -212,9 +213,7 @@ export function StaffForm({
         description="The current policy does not permit staff assignment at this clinic."
       />
     );
-  const allowedRoles = policy.data.allowed_roles.filter(
-    (role) => direct || role !== "CLINIC_ADMIN",
-  );
+  const allowedRoles = policy.data.allowed_roles;
   const fields: FieldSpec[] = [
     ...(!direct
       ? [
@@ -309,6 +308,10 @@ export function StaffDetail({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [futureAppointments, setFutureAppointments] = useState<number | null>(
+    null,
+  );
+  const [notice, setNotice] = useState<string | null>(null);
   if (!authorized)
     return (
       <ErrorState
@@ -321,8 +324,6 @@ export function StaffDetail({
     return <ErrorState error={q.error} retry={() => void q.refetch()} />;
   const m = member.data;
   const i = invite.data;
-  const allowed =
-    user?.is_platform_admin || (m?.role || i?.role) !== "CLINIC_ADMIN";
   const label = invitation
     ? "Revoke invitation"
     : m?.is_active
@@ -331,17 +332,43 @@ export function StaffDetail({
   async function action() {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      if (invitation) await invitationsApi.revoke(clinic, id);
-      else
-        await membershipsApi.lifecycle(
+      if (invitation) {
+        await invitationsApi.revoke(clinic, id);
+      } else {
+        const result = await membershipsApi.lifecycle(
           clinic,
           Number(id),
           m?.is_active ? "deactivate" : "reactivate",
+          futureAppointments !== null,
         );
+        if (result.cancelled_appointments > 0) {
+          setNotice(
+            result.patient_notifications_failed > 0
+              ? `${result.cancelled_appointments} appointment(s) were cancelled, but email notification failed for ${result.patient_notifications_failed} patient(s). Please contact them directly.`
+              : `${result.cancelled_appointments} upcoming appointment(s) were cancelled. Patients were notified by email.`,
+          );
+        }
+      }
       setOpen(false);
+      setFutureAppointments(null);
       await q.refetch();
     } catch (e) {
+      if (
+        e instanceof ApiError &&
+        e.status === 409 &&
+        typeof e.body === "object" &&
+        e.body !== null &&
+        "code" in e.body &&
+        e.body.code === "future_appointments" &&
+        "count" in e.body &&
+        typeof e.body.count === "number"
+      ) {
+        setFutureAppointments(e.body.count);
+        setError(null);
+        return;
+      }
       setError(e);
     } finally {
       setBusy(false);
@@ -371,7 +398,7 @@ export function StaffDetail({
           </p>
         )}
         {m && <p style={{ marginTop: 20 }}>{m.user.email}</p>}
-        {m?.role === "DOCTOR" && allowed && (
+        {m?.role === "DOCTOR" && (
           <SmartForm
             fields={[
               {
@@ -390,14 +417,27 @@ export function StaffDetail({
             }}
           />
         )}
-        {allowed && (!invitation || i?.is_pending) && (
+        {(!invitation || i?.is_pending) && (
           <div className="button-row">
-            <Button variant="danger" onClick={() => setOpen(true)}>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setError(null);
+                setNotice(null);
+                setFutureAppointments(null);
+                setOpen(true);
+              }}
+            >
               {label}
             </Button>
           </div>
         )}
       </Card>
+      {notice && (
+        <p role="status" style={{ marginTop: 16 }}>
+          {notice}
+        </p>
+      )}
       <ConfirmDialog
         open={open}
         onOpenChange={setOpen}
@@ -405,10 +445,19 @@ export function StaffDetail({
         description={
           invitation
             ? "This will invalidate the invitation link. The recipient won’t be able to accept it."
-            : "This changes staff access. Existing bookings and the last active clinic administrator are protected by the service."
+            : futureAppointments !== null
+              ? `This doctor has ${futureAppointments} upcoming appointment(s). Confirming will cancel them and email the patients. Paid appointments will not be refunded.`
+              : m?.role === "DOCTOR"
+                ? "If this doctor has upcoming appointments, continuing will cancel them and email the patients. Paid appointments will not be refunded. The user account and records remain."
+                : "This deactivates access to this clinic only; the user account and their records remain. The service will block deactivation of the last active clinic administrator."
         }
         busy={busy}
         onConfirm={() => void action()}
+        confirmLabel={
+          futureAppointments !== null
+            ? "Cancel appointments and deactivate"
+            : label
+        }
       >
         <FormError error={error} />
       </ConfirmDialog>

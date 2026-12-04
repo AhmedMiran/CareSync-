@@ -87,8 +87,19 @@ export const membershipsApi = {
     request<T.Membership>(r.membership(id, n), "PATCH", {
       consultation_fee: fee,
     }),
-  lifecycle: (id: string, n: number, a: "deactivate" | "reactivate") =>
-    request<T.Membership>(r.membershipLifecycle(id, n, a), "POST", {}),
+  lifecycle: (
+    id: string,
+    n: number,
+    a: "deactivate" | "reactivate",
+    confirmFutureAppointments = false,
+  ) =>
+    request<T.MembershipLifecycleResult>(
+      r.membershipLifecycle(id, n, a),
+      "POST",
+      {
+        confirm_future_appointments: confirmFutureAppointments,
+      },
+    ),
 };
 export const invitationsApi = {
   list: (id: string, f?: T.Filters) => list<T.Invitation>(r.invitations(id), f),

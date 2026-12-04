@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 from rest_framework.exceptions import ValidationError
 
 from appointments.models import Appointment
-from clinics.models import ClinicMembership
+from clinics.models import Clinic, ClinicMembership
 from payments.models import Payment, StripeWebhookEvent
 
 
@@ -75,14 +75,17 @@ def create_stripe_payment_intent(*, payment, appointment):
 
 
 def create_appointment_payment(*, user, appointment_data):
-    amount = get_consultation_fee(
-        doctor=appointment_data['doctor'],
-        clinic=appointment_data['clinic']
-    )
     currency = settings.STRIPE_CURRENCY.lower()
+    stripe_error = None
 
     try:
         with transaction.atomic():
+            clinic = appointment_data['clinic']
+            Clinic.objects.select_for_update().get(pk=clinic.pk)
+            amount = get_consultation_fee(
+                doctor=appointment_data['doctor'],
+                clinic=clinic,
+            )
             appointment = Appointment.objects.create(
                 patient=user,
                 status='PENDING_PAYMENT',
@@ -95,6 +98,22 @@ def create_appointment_payment(*, user, appointment_data):
                 currency=currency,
                 status=Payment.Status.PENDING
             )
+            try:
+                payment_intent = create_stripe_payment_intent(
+                    payment=payment,
+                    appointment=appointment,
+                )
+            except Exception as exc:
+                appointment.status = 'PAYMENT_FAILED'
+                appointment.save(update_fields=['status', 'updated_at'])
+                payment.status = Payment.Status.FAILED
+                payment.save(update_fields=['status', 'updated_at'])
+                stripe_error = exc
+            else:
+                payment.stripe_payment_intent_id = payment_intent.id
+                payment.save(
+                    update_fields=['stripe_payment_intent_id', 'updated_at']
+                )
     except IntegrityError as exc:
         database_error = exc.__cause__ or exc
         constraint_name = getattr(
@@ -118,27 +137,70 @@ def create_appointment_payment(*, user, appointment_data):
         )
         raise
 
-    try:
-        payment_intent = create_stripe_payment_intent(
-            payment=payment,
-            appointment=appointment
-        )
-    except Exception:
-        with transaction.atomic():
-            appointment.status = 'PAYMENT_FAILED'
-            appointment.save(update_fields=['status', 'updated_at'])
-            payment.status = Payment.Status.FAILED
-            payment.save(update_fields=['status', 'updated_at'])
-        raise
-
-    payment.stripe_payment_intent_id = payment_intent.id
-    payment.save(update_fields=['stripe_payment_intent_id', 'updated_at'])
+    if stripe_error is not None:
+        raise stripe_error
 
     return {
         "appointment": appointment,
         "payment": payment,
         "client_secret": payment_intent.client_secret,
     }
+
+
+def cancel_pending_payment(payment):
+    if payment.status != Payment.Status.PENDING:
+        return
+
+    if not payment.stripe_payment_intent_id:
+        payment.status = Payment.Status.CANCELLED
+        payment.save(update_fields=['status', 'updated_at'])
+        return
+
+    if not settings.STRIPE_SECRET_KEY:
+        raise ValidationError({
+            "payment": (
+                "Stripe is not configured, so the pending payment could not "
+                "be safely cancelled. The membership was not deactivated."
+            )
+        })
+
+    stripe = _stripe()
+    try:
+        payment_intent = stripe.PaymentIntent.retrieve(
+            payment.stripe_payment_intent_id
+        )
+        if payment_intent.status == 'succeeded':
+            payment.status = Payment.Status.PAID
+        elif payment_intent.status == 'canceled':
+            payment.status = Payment.Status.CANCELLED
+        else:
+            payment_intent = stripe.PaymentIntent.cancel(
+                payment.stripe_payment_intent_id
+            )
+            if payment_intent.status == 'succeeded':
+                payment.status = Payment.Status.PAID
+            elif payment_intent.status == 'canceled':
+                payment.status = Payment.Status.CANCELLED
+            else:
+                raise ValidationError({
+                    "payment": (
+                        "Stripe did not confirm cancellation of the pending "
+                        "payment. The membership was not deactivated."
+                    )
+                })
+    except stripe.StripeError as exc:
+        logger.exception(
+            "Stripe payment cancellation failed (payment=%s)",
+            payment.pk,
+        )
+        raise ValidationError({
+            "payment": (
+                "The pending Stripe payment could not be cancelled. The "
+                "membership was not deactivated; please retry."
+            )
+        }) from exc
+
+    payment.save(update_fields=['status', 'updated_at'])
 
 
 def construct_stripe_event(*, payload, signature):

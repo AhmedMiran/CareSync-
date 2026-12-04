@@ -106,6 +106,7 @@ class ClinicMembershipAssignSerializer(serializers.ModelSerializer):
     class Meta:
         model = ClinicMembership
         fields = ['id', 'user', 'clinic', 'role', 'is_active', 'consultation_fee']
+        read_only_fields = ['is_active']
     
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -147,6 +148,13 @@ class ClinicMembershipAssignSerializer(serializers.ModelSerializer):
         return representation
 
     def validate(self, attrs):
+        if self.instance is not None and 'is_active' in self.initial_data:
+            raise serializers.ValidationError({
+                'is_active': (
+                    'Use the membership deactivate or reactivate action.'
+                )
+            })
+
         # 1. Safely retrieve values (fallback to existing instance values for PATCH requests)
         user = attrs.get('user', getattr(self.instance, 'user', None))
         clinic = attrs.get('clinic', getattr(self.instance, 'clinic', None))
@@ -200,6 +208,13 @@ class ClinicMembershipAssignSerializer(serializers.ModelSerializer):
             })
 
         return attrs
+
+
+class ClinicMembershipLifecycleSerializer(serializers.Serializer):
+    confirm_future_appointments = serializers.BooleanField(
+        required=False,
+        default=False,
+    )
 
 
 class ClinicStaffInvitationCreateSerializer(serializers.Serializer):

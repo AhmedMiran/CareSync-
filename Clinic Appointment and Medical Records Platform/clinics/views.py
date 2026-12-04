@@ -1,10 +1,20 @@
 # pyrefly: ignore [missing-import]
-from rest_framework import viewsets, permissions
+from zoneinfo import ZoneInfo
+
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
-from django.db.models import Q
+from appointments.models import Appointment
+from appointments.cancellation import (
+    cancel_appointments_for_doctor_deactivation,
+    notify_patients_about_cancelled_appointments,
+)
 from clinics.models import Clinic, ClinicClosure, ClinicMembership
 from clinics.serializers import (
     ClinicClosureSerializer,
@@ -12,11 +22,13 @@ from clinics.serializers import (
     ClinicPatientSerializer,
     ClinicSerializer,
     ClinicMembershipAssignSerializer,
+    ClinicMembershipLifecycleSerializer,
 )
 from clinics.permissions import (
     IsPlatformAdmin,
     IsClinicAdminOrPlatformAdmin,
     IsClinicBookingStaffOrPlatformAdmin,
+    is_platform_admin,
 )
 from users.models import User
 
@@ -109,7 +121,10 @@ class ClinicMembershipViewSet(viewsets.ModelViewSet):
     pagination_class = ClinicPagination
     
     # SECURITY: Only Clinic Admins (or Platform Admins) can assign/remove staff
-    permission_classes = [IsClinicAdminOrPlatformAdmin]
+    permission_classes = [
+        permissions.IsAuthenticated,
+        IsClinicAdminOrPlatformAdmin,
+    ]
 
     def get_queryset(self):
         # Filter memberships so they only see staff for this specific clinic
@@ -123,6 +138,155 @@ class ClinicMembershipViewSet(viewsets.ModelViewSet):
         # Ensure the membership is created for the clinic specified in the URL
         clinic_id = self.kwargs.get('clinic_pk')
         serializer.save(clinic_id=clinic_id)
+
+    def deactivate(self, request, clinic_pk, pk):
+        serializer = ClinicMembershipLifecycleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._set_membership_active(
+            request,
+            clinic_pk,
+            pk,
+            is_active=False,
+            confirm_future_appointments=serializer.validated_data[
+                'confirm_future_appointments'
+            ],
+        )
+
+    def reactivate(self, request, clinic_pk, pk):
+        return self._set_membership_active(
+            request,
+            clinic_pk,
+            pk,
+            is_active=True,
+            confirm_future_appointments=False,
+        )
+
+    def _set_membership_active(
+        self,
+        request,
+        clinic_pk,
+        pk,
+        *,
+        is_active,
+        confirm_future_appointments,
+    ):
+        cancelled_appointments = []
+        with transaction.atomic():
+            clinic = get_object_or_404(
+                Clinic.objects.select_for_update(),
+                pk=clinic_pk,
+            )
+            membership = get_object_or_404(
+                self.get_queryset().select_for_update(),
+                pk=pk,
+            )
+
+            if not is_platform_admin(request.user) and not ClinicMembership.objects.filter(
+                user=request.user,
+                clinic=clinic,
+                role=ClinicMembership.Role.CLINIC_ADMIN,
+                is_active=True,
+            ).exists():
+                return Response(
+                    {'detail': 'Active clinic administrator access is required.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if not is_active and membership.is_active:
+                if membership.role == ClinicMembership.Role.CLINIC_ADMIN:
+                    active_admins = ClinicMembership.objects.filter(
+                        clinic=clinic,
+                        role=ClinicMembership.Role.CLINIC_ADMIN,
+                        is_active=True,
+                    ).count()
+                    if active_admins <= 1:
+                        return Response(
+                            {
+                                'detail': (
+                                    'You cannot deactivate the last active '
+                                    'clinic administrator. Invite another '
+                                    'administrator and wait until they accept.'
+                                )
+                            },
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+
+                if membership.role == ClinicMembership.Role.DOCTOR:
+                    clinic_now = timezone.now().astimezone(
+                        ZoneInfo(clinic.timezone)
+                    )
+                    future_date_or_today = (
+                        Q(appointment_date__gt=clinic_now.date())
+                        | Q(
+                            appointment_date=clinic_now.date(),
+                            start_time__gt=clinic_now.time(),
+                        )
+                    )
+                    future_appointment_ids = list(
+                        Appointment.objects.filter(
+                            clinic=clinic,
+                            doctor=membership.user,
+                            status__in=[
+                                'PENDING_PAYMENT',
+                                'PENDING',
+                                'CONFIRMED',
+                            ],
+                        )
+                        .filter(future_date_or_today)
+                        .values_list('pk', flat=True)
+                    )
+                    if (
+                        future_appointment_ids
+                        and not confirm_future_appointments
+                    ):
+                        return Response(
+                            {
+                                'code': 'future_appointments',
+                                'count': len(future_appointment_ids),
+                                'detail': (
+                                    f'This doctor has '
+                                    f'{len(future_appointment_ids)} upcoming '
+                                    'appointment(s). Confirm again to cancel '
+                                    'them and deactivate this membership. '
+                                    'Paid appointments will not be refunded.'
+                                ),
+                            },
+                            status=status.HTTP_409_CONFLICT,
+                        )
+
+                    if future_appointment_ids:
+                        actor_role = (
+                            'PLATFORM_ADMIN'
+                            if is_platform_admin(request.user)
+                            else 'CLINIC_ADMIN'
+                        )
+                        cancelled_appointments = (
+                            cancel_appointments_for_doctor_deactivation(
+                                future_appointment_ids,
+                                actor_role,
+                            )
+                        )
+
+                membership.is_active = False
+                membership.save(update_fields=['is_active', 'updated_at'])
+            elif is_active and not membership.is_active:
+                membership.is_active = True
+                membership.save(update_fields=['is_active', 'updated_at'])
+
+            response_data = dict(self.get_serializer(membership).data)
+
+        notification_failures = (
+            notify_patients_about_cancelled_appointments(
+                cancelled_appointments
+            )
+            if cancelled_appointments
+            else 0
+        )
+        response_data['cancelled_appointments'] = len(
+            cancelled_appointments
+        )
+        response_data['patient_notifications_failed'] = notification_failures
+        return Response(response_data)
 
 
 class ClinicClosureViewSet(viewsets.ModelViewSet):

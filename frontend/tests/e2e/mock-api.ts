@@ -87,7 +87,10 @@ export async function mockApi(
         actor_scope: role,
         clinic_active: true,
         can_assign: true,
-        allowed_roles: ["DOCTOR", "RECEPTIONIST"],
+        allowed_roles:
+          role === "CLINIC_ADMIN"
+            ? ["CLINIC_ADMIN", "DOCTOR", "RECEPTIONIST"]
+            : ["DOCTOR", "RECEPTIONIST"],
       };
     else if (path.endsWith("/staff-invitations/") && method === "POST") {
       status = 201;

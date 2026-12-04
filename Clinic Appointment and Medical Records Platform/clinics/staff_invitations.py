@@ -12,6 +12,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from clinics.models import Clinic, ClinicMembership, ClinicStaffInvitation
+from clinics.permissions import is_platform_admin
 from communication.services.email_service import send_clinic_email
 from users.models import User
 
@@ -63,6 +64,16 @@ def create_staff_invitation(clinic_id, invited_by, validated_data):
 
         email = validated_data["email"].strip().casefold()
         role = validated_data["role"]
+        if (
+            role == ClinicStaffInvitation.Role.CLINIC_ADMIN
+            and is_platform_admin(invited_by)
+        ):
+            raise ValidationError({
+                "role": (
+                    "Platform administrators can invite doctors and "
+                    "receptionists only."
+                )
+            })
         if ClinicStaffInvitation.objects.filter(
             clinic=clinic,
             email__iexact=email,

@@ -42,11 +42,16 @@ class ClinicStaffAssignmentPolicyView(APIView):
     def get(self, request, clinic_id):
         clinic = get_object_or_404(Clinic, pk=clinic_id)
         can_assign = clinic.is_active
+        allowed_roles = list(ClinicStaffInvitation.Role.values)
+        if is_platform_admin(request.user):
+            allowed_roles = [
+                role
+                for role in allowed_roles
+                if role != ClinicStaffInvitation.Role.CLINIC_ADMIN
+            ]
         return Response({
             "can_assign": can_assign,
-            "allowed_roles": (
-                list(ClinicStaffInvitation.Role.values) if can_assign else []
-            ),
+            "allowed_roles": allowed_roles if can_assign else [],
             "actor_scope": (
                 "PLATFORM" if is_platform_admin(request.user) else "CLINIC"
             ),

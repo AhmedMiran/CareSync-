@@ -1,5 +1,5 @@
 import { afterEach, it, expect, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuth } from "@/features/auth/provider";
@@ -9,7 +9,7 @@ import {
   DoctorLeaveStatusAction,
   ClinicClosureForm,
 } from "@/features/scheduling/pages";
-import { StaffForm } from "@/features/clinics/staff";
+import { StaffDetail, StaffForm } from "@/features/clinics/staff";
 import { ClinicRegistration } from "@/features/clinics/registration";
 import { ClinicRequestVerification } from "@/features/clinics/verification";
 import { RecordForm } from "@/features/medical/pages";
@@ -45,7 +45,39 @@ vi.mock("@/lib/api", () => ({
     })),
     verifyEmail: vi.fn(async () => undefined),
   },
-  membershipsApi: { list: vi.fn(async () => page([])) },
+  membershipsApi: {
+    list: vi.fn(async () => page([])),
+    detail: vi.fn(async () => ({
+      id: 1,
+      user: {
+        id: ids.doctor,
+        email: "sam@example.test",
+        first_name: "Sam",
+        last_name: "Noor",
+      },
+      clinic: { id: ids.clinic, Clinic_name: clinic.name, role: "DOCTOR" },
+      role: "DOCTOR",
+      is_active: true,
+      consultation_fee: "50.00",
+      deactivated_at: null,
+    })),
+    lifecycle: vi.fn(async () => ({
+      id: 1,
+      user: {
+        id: ids.doctor,
+        email: "sam@example.test",
+        first_name: "Sam",
+        last_name: "Noor",
+      },
+      clinic: { id: ids.clinic, Clinic_name: clinic.name, role: "DOCTOR" },
+      role: "DOCTOR",
+      is_active: false,
+      consultation_fee: "50.00",
+      deactivated_at: null,
+      cancelled_appointments: 1,
+      patient_notifications_failed: 0,
+    })),
+  },
   schedulesApi: {
     create: vi.fn(async () => ({ id: 1 })),
   },
@@ -370,7 +402,7 @@ it("staff form uses policy roles and normalizes non-doctor fee to zero", async (
   );
   expect(
     screen.queryByRole("option", { name: "CLINIC ADMIN" }),
-  ).not.toBeInTheDocument();
+  ).toBeInTheDocument();
   await userEvent.click(
     screen.getByRole("button", { name: "Send invitation" }),
   );
@@ -380,6 +412,100 @@ it("staff form uses policy roles and normalizes non-doctor fee to zero", async (
       role: "RECEPTIONIST",
       consultation_fee: "0.00",
     }),
+  );
+});
+it("allows clinic admins to invite another clinic admin by email", async () => {
+  vi.mocked(invitationsApi.create).mockClear();
+  render(<StaffForm clinic={ids.clinic} onSaved={() => {}} />, { wrapper });
+  await userEvent.type(
+    await screen.findByLabelText("Staff email *"),
+    "admin@example.test",
+  );
+  await userEvent.selectOptions(
+    screen.getByLabelText("Role *"),
+    "CLINIC_ADMIN",
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Send invitation" }),
+  );
+
+  await waitFor(() =>
+    expect(invitationsApi.create).toHaveBeenCalledWith(ids.clinic, {
+      email: "admin@example.test",
+      role: "CLINIC_ADMIN",
+      consultation_fee: "0.00",
+    }),
+  );
+});
+it("requires a second confirmation before deactivating a doctor with appointments", async () => {
+  const member = await membershipsApi.detail(ids.clinic, 1);
+  const lifecycleResult = {
+    ...member,
+    cancelled_appointments: 2,
+    patient_notifications_failed: 0,
+  };
+  vi.mocked(useAuth).mockReturnValue(
+    authValue({
+      ...doctorUser(),
+      memberships: [
+        {
+          id: 1,
+          clinic_id: ids.clinic,
+          clinic_name: clinic.name,
+          role: "CLINIC_ADMIN",
+          is_active: true,
+        },
+      ],
+    }),
+  );
+  vi.mocked(membershipsApi.lifecycle)
+    .mockReset()
+    .mockRejectedValueOnce(
+      new ApiError(409, {
+        code: "future_appointments",
+        count: 2,
+        detail: "Confirm again to deactivate.",
+      }),
+    )
+    .mockResolvedValueOnce(lifecycleResult);
+
+  render(<StaffDetail clinic={ids.clinic} id="1" />, { wrapper });
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Deactivate membership" }),
+  );
+  const dialog = screen.getByRole("dialog");
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: "Deactivate membership" }),
+  );
+  expect(
+    await within(dialog).findByText(/2 upcoming appointment\(s\)/),
+  ).toBeInTheDocument();
+  expect(
+    within(dialog).getByText(/will cancel them and email the patients/i),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByText(/will not be refunded/i)).toBeInTheDocument();
+  expect(membershipsApi.lifecycle).toHaveBeenLastCalledWith(
+    ids.clinic,
+    1,
+    "deactivate",
+    false,
+  );
+
+  await userEvent.click(
+    within(dialog).getByRole("button", {
+      name: "Cancel appointments and deactivate",
+    }),
+  );
+  await waitFor(() =>
+    expect(membershipsApi.lifecycle).toHaveBeenLastCalledWith(
+      ids.clinic,
+      1,
+      "deactivate",
+      true,
+    ),
+  );
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "2 upcoming appointment(s) were cancelled",
   );
 });
 it("record form derives relationships by submitting only appointment plus clinical content", async () => {

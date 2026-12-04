@@ -110,6 +110,10 @@ export interface Membership {
   consultation_fee: string;
   deactivated_at: string | null;
 }
+export interface MembershipLifecycleResult extends Membership {
+  cancelled_appointments: number;
+  patient_notifications_failed: number;
+}
 export interface AssignmentPolicy {
   actor_scope: string;
   clinic_active: boolean;

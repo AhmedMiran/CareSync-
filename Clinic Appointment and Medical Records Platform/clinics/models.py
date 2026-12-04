@@ -133,6 +133,7 @@ class ClinicClosure(TimeStampedModel):
 
 class ClinicStaffInvitation(models.Model):
     class Role(models.TextChoices):
+        CLINIC_ADMIN = "CLINIC_ADMIN", "Clinic Admin"
         DOCTOR = "DOCTOR", "Doctor"
         RECEPTIONIST = "RECEPTIONIST", "Receptionist"
 
