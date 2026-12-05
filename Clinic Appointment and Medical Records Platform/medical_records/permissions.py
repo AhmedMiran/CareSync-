@@ -62,7 +62,7 @@ class CanManageMedicalRecords(permissions.BasePermission):
     """
     RBAC for Medical Records & Prescriptions:
     - Patients: Read-only access (GET, HEAD, OPTIONS).
-    - Doctors & Admins: Full access to create (POST) and update records.
+    - Doctors and platform admins: Create and update records.
     """
 
     def has_permission(self, request, view):
@@ -79,21 +79,17 @@ class CanManageMedicalRecords(permissions.BasePermission):
         if request.method == 'DELETE':
             return user.is_platform_admin
 
-        # 3. For POST, PUT, PATCH: User MUST be a Doctor, Clinic Admin, or Platform Admin
+        # 3. For POST, PUT, PATCH: User must be a Doctor or Platform Admin.
         if user.is_platform_admin:
             return True
 
         # ⚡ 0 DB QUERIES: Uses JWT-cached properties instead of querying PostgreSQL
-        return user.is_doctor or bool(user.admin_clinic_ids)
+        return user.is_doctor
 
     def has_object_permission(self, request, view, obj):
         user = request.user
 
         if user.is_platform_admin:
-            return True
-
-        # ⚡ 0 DB QUERIES: Checks if the object's clinic ID exists in the user's JWT admin list
-        if str(obj.clinic_id) in user.admin_clinic_ids:
             return True
 
         # ⚡ Compare raw FK IDs to prevent extra User model fetches

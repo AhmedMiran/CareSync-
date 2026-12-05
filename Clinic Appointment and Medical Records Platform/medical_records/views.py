@@ -43,14 +43,9 @@ class MedicalRecordViewSet(viewsets.ModelViewSet):
         if user.is_platform_admin:
             return queryset.all()
 
-        # admin_clinic_ids = user.memberships.filter(
-        #     role='CLINIC_ADMIN', is_active=True
-        # ).values_list('clinic_id', flat=True)
-
         return queryset.filter(
             Q(patient=user) |
-            Q(doctor=user) |
-            Q(clinic_id__in=user.admin_clinic_ids)
+            Q(doctor=user)
         )
 
     def perform_create(self, serializer):
@@ -79,12 +74,7 @@ class PrescriptionViewSet(viewsets.ModelViewSet):
         if user.is_platform_admin:
             return queryset.all()
 
-        admin_clinic_ids = user.memberships.filter(
-            role='CLINIC_ADMIN', is_active=True
-        ).values_list('clinic_id', flat=True)
-
         return queryset.filter(
             Q(patient=user) |
-            Q(doctor=user) |
-            Q(clinic_id__in=admin_clinic_ids)
+            Q(doctor=user)
         )
