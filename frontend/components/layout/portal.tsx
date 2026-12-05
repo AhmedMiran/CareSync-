@@ -24,7 +24,11 @@ import {
 import { toast } from "sonner";
 import { Brand } from "./brand";
 import { useAuth } from "@/features/auth/provider";
-import { navigation, rolesFor, canManageClinic } from "@/lib/permissions";
+import {
+  navigation,
+  rolesFor,
+  canManageEmailConfig,
+} from "@/lib/permissions";
 import { clinicsApi } from "@/lib/api";
 import type { WorkspaceRole } from "@/types/api";
 import { Button, ErrorState, Skeleton } from "@/components/ui";
@@ -127,7 +131,8 @@ export function Portal({ children }: { children: ReactNode }) {
               </Link>
             );
           })}
-          {auth.clinicId && canManageClinic(u, auth.clinicId) && (
+          {auth.clinicId &&
+            canManageEmailConfig(u, auth.clinicId, auth.role) && (
             <Link
               key="email-config"
               href={`/clinics/${auth.clinicId}/email-config`}

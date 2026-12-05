@@ -32,13 +32,13 @@ function emailStatusVariant(status: string) {
 export function EmailConfigPage({ clinicId }: { clinicId?: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, clinicId: authClinicId } = useAuth();
+  const { user, clinicId: authClinicId, role } = useAuth();
   const id = clinicId || authClinicId;
   const [page, setPage] = useState(1);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const authorized = canManageEmailConfig(user, id);
+  const authorized = canManageEmailConfig(user, id, role);
 
   useEffect(() => {
     const connected = searchParams.get("connected");

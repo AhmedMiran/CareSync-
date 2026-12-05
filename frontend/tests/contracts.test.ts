@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   canBookManual,
   canManageClinic,
+  canManageEmailConfig,
   canEditClinical,
   canReadClinical,
   statusActions,
@@ -66,6 +67,34 @@ describe("clinic and medical boundaries", () => {
     expect(rolesFor(doctorUser(), ids.clinic)).toContain("DOCTOR");
     expect(rolesFor(doctorUser(), ids.other)).toEqual(["PATIENT"]);
     expect(navigation("PATIENT").flat()).not.toContain("/schedules");
+  });
+  it("only allows email configuration in an admin workspace", () => {
+    const clinicAdmin = {
+      ...user,
+      memberships: [
+        {
+          id: 1,
+          clinic_id: ids.clinic,
+          clinic_name: "A",
+          role: "CLINIC_ADMIN" as const,
+          is_active: true,
+        },
+      ],
+    };
+    expect(
+      canManageEmailConfig(clinicAdmin, ids.clinic, "CLINIC_ADMIN"),
+    ).toBe(true);
+    expect(canManageEmailConfig(clinicAdmin, ids.clinic, "PATIENT")).toBe(
+      false,
+    );
+
+    const platformAdmin = { ...user, is_platform_admin: true };
+    expect(
+      canManageEmailConfig(platformAdmin, ids.clinic, "PLATFORM_ADMIN"),
+    ).toBe(true);
+    expect(
+      canManageEmailConfig(platformAdmin, ids.clinic, "PATIENT"),
+    ).toBe(false);
   });
 });
 describe("API contracts", () => {

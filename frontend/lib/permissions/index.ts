@@ -74,8 +74,13 @@ export function rolesFor(u: User, c: string): WorkspaceRole[] {
     "PATIENT",
   ];
 }
-export function canManageEmailConfig(u: User | undefined, c: string) {
-  return canManageClinic(u, c);
+export function canManageEmailConfig(
+  u: User | undefined,
+  c: string,
+  role: WorkspaceRole,
+) {
+  if (role === "PLATFORM_ADMIN") return Boolean(u?.is_platform_admin);
+  return role === "CLINIC_ADMIN" && canManageClinic(u, c);
 }
 export function navigation(role: WorkspaceRole) {
   const shared = [
